@@ -159,13 +159,23 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+
     results = load_results(args.input)
+
     os.makedirs(os.path.dirname(args.chart_out) or ".", exist_ok=True)
+
     render_chart(results, args.chart_out)
+
     chart_relpath = os.path.relpath(
-        args.chart_out, start=os.path.dirname(args.report_out) or "."
+        args.chart_out,
+        start=os.path.dirname(args.report_out) or "."
     )
+
+    # Convert Windows path separators to forward slashes for Markdown/Linux
+    chart_relpath = chart_relpath.replace("\\", "/")
+
     render_report(results, chart_relpath, args.report_out)
+
     print(f"Wrote {args.report_out} and {args.chart_out}")
 
 

@@ -14,7 +14,7 @@ This report summarizes the latency measurements collected during synthetic load 
 
 ## Latency Chart
 
-![Latency vs Load](charts\latency-vs-load.png)
+![Latency vs Load](charts/latency-vs-load.png)
 
 ## Latency Knee
 
