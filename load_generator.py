@@ -15,6 +15,8 @@ import json
 import statistics
 from dataclasses import asdict, dataclass
 from typing import Iterable
+import httpx
+import time
 
 
 @dataclass
@@ -30,24 +32,44 @@ class LoadLevelResult:
 
 
 def percentile(samples: list[float], q: float) -> float:
-    """Return the q-th percentile (q in [0, 100]) of a samples list.
+    """Return the q-th percentile using the inclusive method."""
+    if not samples:
+        return 0.0
 
-    TODO: implement. Use a defensible method — e.g.,
-    statistics.quantiles(samples, n=100, method='inclusive')[q - 1], or
-    numpy.percentile. Document your choice in the report.
-    """
-    raise NotImplementedError("TODO: implement percentile()")
+    if len(samples) == 1:
+        return samples[0]
+
+    if q == 0:
+        return min(samples)
+
+    if q == 100:
+        return max(samples)
+
+    percentiles = statistics.quantiles(
+        samples,
+        n=100,
+        method="inclusive",
+    )
+
+    return percentiles[int(q) - 1]
 
 
 async def run_one_request(client, base_url: str) -> tuple[float, bool]:
-    """Issue one request to `{base_url}/predict` and return (latency_ms, was_error).
+    start = time.perf_counter()
 
-    TODO: implement.
-    - Send a POST with a small JSON body (any payload your fixture/API accepts).
-    - Measure wall-clock latency in milliseconds.
-    - Return was_error = True for non-2xx responses or transport exceptions.
-    """
-    raise NotImplementedError("TODO: implement run_one_request()")
+    try:
+        response = await client.post(
+            f"{base_url}/predict",
+            json={},
+        )
+
+        latency_ms = (time.perf_counter() - start) * 1000
+
+        return latency_ms, not response.is_success
+
+    except httpx.HTTPError:
+        latency_ms = (time.perf_counter() - start) * 1000
+        return latency_ms, True
 
 
 async def run_level(
@@ -55,28 +77,61 @@ async def run_level(
     concurrency: int,
     requests_per_level: int,
 ) -> LoadLevelResult:
-    """Drive `requests_per_level` requests at `concurrency` in-flight.
 
-    TODO: implement.
-    - Use an asyncio.Semaphore or similar to bound in-flight to `concurrency`.
-    - Collect latency samples; count errors.
-    - Aggregate via percentile() and return a LoadLevelResult.
-    """
-    raise NotImplementedError("TODO: implement run_level()")
+    semaphore = asyncio.Semaphore(concurrency)
 
+    latencies = []
+    errors = 0
+
+    timeout = httpx.Timeout(10.0)
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+
+        async def worker():
+            async with semaphore:
+                return await run_one_request(client, base_url)
+
+        tasks = [
+            asyncio.create_task(worker())
+            for _ in range(requests_per_level)
+        ]
+
+        results = await asyncio.gather(*tasks)
+
+    for latency, was_error in results:
+        latencies.append(latency)
+        if was_error:
+            errors += 1
+
+    return LoadLevelResult(
+        load_level=concurrency,
+        requests_attempted=requests_per_level,
+        p50_ms=percentile(latencies, 50),
+        p95_ms=percentile(latencies, 95),
+        p99_ms=percentile(latencies, 99),
+        error_rate=errors / requests_per_level,
+    )
 
 async def run_load_profile(
     base_url: str,
     load_levels: Iterable[int],
     requests_per_level: int,
 ) -> list[LoadLevelResult]:
-    """Run each load level in sequence and return the aggregated results.
 
-    TODO: implement.
-    - For each level in load_levels, call run_level and append the result.
-    - Return the ordered list.
-    """
-    raise NotImplementedError("TODO: implement run_load_profile()")
+    results = []
+
+    for level in load_levels:
+        print(f"Running load level {level}")
+
+        result = await run_level(
+            base_url,
+            level,
+            requests_per_level,
+        )
+
+        results.append(result)
+
+    return results
 
 
 def parse_args() -> argparse.Namespace:
